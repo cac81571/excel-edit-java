@@ -1,13 +1,17 @@
 package wbs.editor.ui;
 
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
@@ -22,24 +26,23 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.text.ParseException;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
 import javax.swing.AbstractAction;
-import javax.swing.AbstractSpinnerModel;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.DefaultListCellRenderer;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
-import javax.swing.JFormattedTextField;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -49,14 +52,12 @@ import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JSpinner;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.TransferHandler;
 import javax.swing.UIManager;
-import javax.swing.text.DefaultFormatterFactory;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableCellRenderer;
@@ -87,7 +88,7 @@ public final class MainFrame extends JFrame {
     private static final int WBS_COLUMN_WIDTH = 110;
     /** Aligns 担当 / WBS No fields with the right edge of the table's WBS No column. */
     private static final int KEY_FIELD_WIDTH = ROW_HEADER_WIDTH + LEVEL_COLUMN_WIDTH + WBS_COLUMN_WIDTH;
-    private static final int DATE_FIELD_WIDTH = 130;
+    private static final int DATE_FIELD_WIDTH = 96;
     private static final int NAME_FIELD_WIDTH = 280;
     private static final String ALL_ASSIGNEES = "（全て）";
 
@@ -100,7 +101,7 @@ public final class MainFrame extends JFrame {
     private final JTextField wbsFilterField = new JTextField();
     private final JTextField nameFilterField = new JTextField();
     private final JCheckBox actualOnlyBox = new JCheckBox("実績ありのみ");
-    private final JSpinner dateSpinner;
+    private final JTextField dateField = createDateField();
     private final JLabel weekdayLabel = new JLabel();
     private final JLabel totalsLabel = new JLabel(" ");
     private final JLabel summaryLabel = new JLabel(" ");
@@ -115,15 +116,13 @@ public final class MainFrame extends JFrame {
     private Path currentFile;
     private LocalDate currentDate = LocalDate.now();
     private boolean adjusting;
-    private boolean suppressDateEvents;
     private boolean refreshingTable;
     private String notice = "";
     private String[] rowHeaderLabels = new String[0];
 
     public MainFrame(Path initialFile) {
         super("WBS実績入力");
-        dateSpinner = createDateSpinner(currentDate);
-        weekdayLabel.setText("（" + JapaneseDates.weekday(currentDate) + "）");
+        setDate(currentDate);
         buildMenu();
         buildContent();
         buildActions();
@@ -196,18 +195,30 @@ public final class MainFrame extends JFrame {
         buttons.add(saveButton);
         buttons.add(settingsButton);
 
+        JButton prevDayButton = compactButton("◀");
+        prevDayButton.setToolTipText("前日");
+        prevDayButton.addActionListener(event -> shiftDate(-1));
+        JButton nextDayButton = compactButton("▶");
+        nextDayButton.setToolTipText("翌日");
+        nextDayButton.addActionListener(event -> shiftDate(1));
+        JButton calendarButton = compactButton(null);
+        calendarButton.setIcon(new CalendarIcon());
+        calendarButton.setToolTipText("カレンダーから日付を選択");
+        calendarButton.addActionListener(event -> openDateCalendar(calendarButton));
+
+        JPanel dateControls = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+        dateControls.setOpaque(false);
+        dateControls.add(prevDayButton);
+        dateControls.add(dateField);
+        dateControls.add(nextDayButton);
+        dateControls.add(calendarButton);
+
         JPanel dateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         dateRow.setOpaque(false);
         dateRow.add(new JLabel("担当"));
         dateRow.add(assigneeBox);
         dateRow.add(new JLabel("日付"));
-        dateRow.add(dateSpinner);
-        JButton calendarButton = new JButton("▼");
-        calendarButton.setMargin(new Insets(2, 6, 2, 6));
-        calendarButton.setToolTipText("カレンダーから日付を選択");
-        calendarButton.setFocusable(false);
-        calendarButton.addActionListener(event -> openDateCalendar(calendarButton));
-        dateRow.add(calendarButton);
+        dateRow.add(dateControls);
         dateRow.add(weekdayLabel);
         dateRow.add(totalsLabel);
         dateRow.add(buttons);
@@ -274,17 +285,13 @@ public final class MainFrame extends JFrame {
     }
 
     private void buildActions() {
-        dateSpinner.addChangeListener(event -> onDateChanged());
-        if (dateSpinner.getEditor() instanceof JSpinner.DefaultEditor editor) {
-            JFormattedTextField field = editor.getTextField();
-            field.addActionListener(event -> applyTypedDate());
-            field.addFocusListener(new java.awt.event.FocusAdapter() {
-                @Override
-                public void focusLost(java.awt.event.FocusEvent event) {
-                    applyTypedDate();
-                }
-            });
-        }
+        dateField.addActionListener(event -> applyTypedDate());
+        dateField.addFocusListener(new java.awt.event.FocusAdapter() {
+            @Override
+            public void focusLost(java.awt.event.FocusEvent event) {
+                applyTypedDate();
+            }
+        });
         model.addTableModelListener(event -> {
             if (refreshingTable) {
                 return;
@@ -607,14 +614,14 @@ public final class MainFrame extends JFrame {
         if (!commitTableEdit()) {
             return false;
         }
-        LocalDate typed = readSpinnerCommit();
+        LocalDate typed = readTypedDateOrCurrent();
         if (!typed.equals(currentDate)) {
             if (workbook.isDirty() && !writeCurrent()) {
                 setDate(currentDate);
                 return false;
             }
             currentDate = typed;
-            weekdayLabel.setText("（" + JapaneseDates.weekday(currentDate) + "）");
+            setDate(currentDate);
             workbook.loadDay(currentDate);
             refreshTable(true);
             return true;
@@ -724,24 +731,34 @@ public final class MainFrame extends JFrame {
     }
 
     private void applyTypedDate() {
-        if (adjusting || suppressDateEvents) {
+        if (adjusting) {
             return;
         }
-        LocalDate typed = readSpinnerCommit();
+        LocalDate typed = parseDateField().orElse(null);
+        if (typed == null) {
+            setDate(currentDate);
+            return;
+        }
         if (!typed.equals(currentDate)) {
-            onDateChanged();
-        } else if (dateSpinner.getEditor() instanceof JSpinner.DefaultEditor editor) {
-            editor.getTextField().setValue(typed);
+            changeDate(typed);
+        } else {
+            setDate(typed);
         }
     }
 
-    private void onDateChanged() {
-        if (adjusting || suppressDateEvents) {
+    private void shiftDate(int days) {
+        if (adjusting) {
             return;
         }
-        LocalDate next = readDateRaw();
-        weekdayLabel.setText("（" + JapaneseDates.weekday(next) + "）");
+        changeDate(readTypedDateOrCurrent().plusDays(days));
+    }
+
+    private void changeDate(LocalDate next) {
+        if (adjusting) {
+            return;
+        }
         if (next.equals(currentDate)) {
+            setDate(currentDate);
             return;
         }
         if (workbook != null && workbook.isDirty() && !confirmSaveIfDirty("日付を変えます。")) {
@@ -749,6 +766,7 @@ public final class MainFrame extends JFrame {
             return;
         }
         currentDate = next;
+        setDate(currentDate);
         notice = "";
         if (workbook != null) {
             workbook.loadDay(currentDate);
@@ -1013,14 +1031,14 @@ public final class MainFrame extends JFrame {
     }
 
     private void openDateCalendar(Component anchor) {
-        LocalDate selected = readSpinnerCommit();
-        DateCalendarPopup.show(anchor, selected, date -> dateSpinner.setValue(date));
+        LocalDate selected = readTypedDateOrCurrent();
+        DateCalendarPopup.show(anchor, selected, this::changeDate);
     }
 
     private void setDate(LocalDate date) {
         adjusting = true;
         try {
-            dateSpinner.setValue(date);
+            dateField.setText(JapaneseDates.formatBasic(date));
             currentDate = date;
             weekdayLabel.setText("（" + JapaneseDates.weekday(date) + "）");
         } finally {
@@ -1028,22 +1046,16 @@ public final class MainFrame extends JFrame {
         }
     }
 
-    private LocalDate readSpinnerCommit() {
-        suppressDateEvents = true;
-        try {
-            try {
-                dateSpinner.commitEdit();
-            } catch (ParseException ignored) {
-                // Keep the last valid date.
-            }
-            return readDateRaw();
-        } finally {
-            suppressDateEvents = false;
-        }
+    private LocalDate readTypedDateOrCurrent() {
+        return parseDateField().orElse(currentDate);
     }
 
-    private LocalDate readDateRaw() {
-        return (LocalDate) dateSpinner.getValue();
+    private Optional<LocalDate> parseDateField() {
+        try {
+            return Optional.of(JapaneseDates.parseInput(dateField.getText()));
+        } catch (DateTimeParseException ignored) {
+            return Optional.empty();
+        }
     }
 
     private String assigneeText() {
@@ -1074,61 +1086,20 @@ public final class MainFrame extends JFrame {
         return text == null || text.isBlank() ? error.toString() : text;
     }
 
-    private static JSpinner createDateSpinner(LocalDate date) {
-        JSpinner spinner = new JSpinner(new DaySpinnerModel(date));
-        spinner.setEditor(new DaySpinnerEditor(spinner));
-        lockWidth(spinner, DATE_FIELD_WIDTH);
-        spinner.setToolTipText("YYYYMMDD で直接入力できます（例: 20261006）");
-        return spinner;
+    private static JTextField createDateField() {
+        JTextField field = new JTextField();
+        field.setColumns(8);
+        field.setToolTipText("YYYYMMDD で直接入力できます（例: 20261006）");
+        lockWidth(field, DATE_FIELD_WIDTH);
+        OverwriteOnType.install(field);
+        return field;
     }
 
-    private static final class DaySpinnerModel extends AbstractSpinnerModel {
-        private LocalDate date;
-
-        DaySpinnerModel(LocalDate date) {
-            this.date = date;
-        }
-
-        @Override
-        public Object getValue() {
-            return date;
-        }
-
-        @Override
-        public void setValue(Object value) {
-            if (!(value instanceof LocalDate next)) {
-                throw new IllegalArgumentException("LocalDate required");
-            }
-            if (!next.equals(date)) {
-                date = next;
-                fireStateChanged();
-            }
-        }
-
-        @Override
-        public Object getNextValue() {
-            return date.plusDays(1);
-        }
-
-        @Override
-        public Object getPreviousValue() {
-            return date.minusDays(1);
-        }
-    }
-
-    private static final class DaySpinnerEditor extends JSpinner.DefaultEditor {
-        DaySpinnerEditor(JSpinner spinner) {
-            super(spinner);
-            JFormattedTextField field = getTextField();
-            field.setFormatterFactory(new DefaultFormatterFactory(new YyyymmddFormatter()));
-            field.setFocusLostBehavior(JFormattedTextField.COMMIT_OR_REVERT);
-            field.setEditable(true);
-            field.setHorizontalAlignment(JTextField.LEFT);
-            field.setColumns(8);
-            field.setValue(spinner.getValue());
-            field.setToolTipText("YYYYMMDD で直接入力（例: 20261006）");
-            OverwriteOnType.install(field);
-        }
+    private static JButton compactButton(String text) {
+        JButton button = new JButton(text);
+        button.setMargin(new Insets(2, 6, 2, 6));
+        button.setFocusable(false);
+        return button;
     }
 
     /** First printable key replaces the value only when the whole field is selected. */
@@ -1173,19 +1144,45 @@ public final class MainFrame extends JFrame {
         }
     }
 
-    private static final class YyyymmddFormatter extends JFormattedTextField.AbstractFormatter {
+    private static final class CalendarIcon implements Icon {
+        private static final int SIZE = 14;
+
         @Override
-        public Object stringToValue(String text) throws ParseException {
-            try {
-                return JapaneseDates.parseInput(text);
-            } catch (DateTimeParseException ex) {
-                throw new ParseException(ex.getMessage(), 0);
+        public void paintIcon(Component component, Graphics graphics, int x, int y) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Color color = component.getForeground();
+            g.setColor(color);
+            g.setStroke(new BasicStroke(1.2f));
+            int left = x + 1;
+            int top = y + 2;
+            int width = SIZE - 2;
+            int height = SIZE - 3;
+            g.drawRoundRect(left, top, width, height, 3, 3);
+            g.fillRect(left, top, width, 3);
+            g.drawLine(left + 3, y + 1, left + 3, top + 2);
+            g.drawLine(left + width - 3, y + 1, left + width - 3, top + 2);
+            int cellTop = top + 5;
+            int cellLeft = left + 2;
+            int gap = 3;
+            for (int row = 0; row < 2; row++) {
+                for (int col = 0; col < 3; col++) {
+                    int cx = cellLeft + col * gap;
+                    int cy = cellTop + row * gap;
+                    g.fillRect(cx, cy, 2, 2);
+                }
             }
+            g.dispose();
         }
 
         @Override
-        public String valueToString(Object value) {
-            return value == null ? "" : JapaneseDates.formatBasic((LocalDate) value);
+        public int getIconWidth() {
+            return SIZE;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return SIZE;
         }
     }
 
