@@ -67,8 +67,11 @@ public final class WbsFilter {
             String wbsNo,
             String nameKeyword,
             boolean onlyWithActual) {
-        String wantedWbs = Text.normalize(wbsNo);
-        String keyword = Text.normalize(nameKeyword).toLowerCase(Locale.ROOT);
+        List<String> wantedWbs = filterTerms(wbsNo);
+        List<String> keywords = filterTerms(nameKeyword).stream()
+                .map(term -> term.toLowerCase(Locale.ROOT))
+                .toList();
+        boolean hasDetailFilter = !wantedWbs.isEmpty() || !keywords.isEmpty() || onlyWithActual;
         boolean[] keep = new boolean[items.size()];
         boolean[] owned = new boolean[items.size()];
         for (int i = 0; i < items.size(); i++) {
@@ -76,13 +79,7 @@ public final class WbsFilter {
             if (!assignedTo(item.assignee(), person)) {
                 continue;
             }
-            if (!wantedWbs.isEmpty() && !wbsEquals(item.wbsNo(), wantedWbs)) {
-                continue;
-            }
-            if (!keyword.isEmpty() && !nameContains(item.name(), keyword)) {
-                continue;
-            }
-            if (onlyWithActual && item.actual() == null) {
+            if (hasDetailFilter && !matchesDetailFilter(item, wantedWbs, keywords, onlyWithActual)) {
                 continue;
             }
             owned[i] = true;
@@ -114,6 +111,18 @@ public final class WbsFilter {
         return rows;
     }
 
+    /** Active detail filters (WBS / name / actual) are combined with OR. */
+    private static boolean matchesDetailFilter(
+            WbsItem item, List<String> wantedWbs, List<String> keywords, boolean onlyWithActual) {
+        if (!wantedWbs.isEmpty() && wbsMatchesAny(item.wbsNo(), wantedWbs)) {
+            return true;
+        }
+        if (!keywords.isEmpty() && nameContainsAny(item.name(), keywords)) {
+            return true;
+        }
+        return onlyWithActual && item.actual() != null;
+    }
+
     public static boolean wbsEquals(String wbsNo, String wanted) {
         String needle = Text.normalize(wanted);
         if (needle.isEmpty()) {
@@ -122,12 +131,55 @@ public final class WbsFilter {
         return Text.normalize(wbsNo).equals(needle);
     }
 
+    public static boolean wbsMatchesAny(String wbsNo, List<String> wanted) {
+        if (wanted == null || wanted.isEmpty()) {
+            return true;
+        }
+        String value = Text.normalize(wbsNo);
+        for (String needle : wanted) {
+            if (value.equals(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static boolean nameContains(String name, String keyword) {
         String needle = Text.normalize(keyword).toLowerCase(Locale.ROOT);
         if (needle.isEmpty()) {
             return true;
         }
         return Text.normalize(name).toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    public static boolean nameContainsAny(String name, List<String> keywords) {
+        if (keywords == null || keywords.isEmpty()) {
+            return true;
+        }
+        String value = Text.normalize(name).toLowerCase(Locale.ROOT);
+        for (String needle : keywords) {
+            if (value.contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Splits comma-separated filter text into normalized non-empty terms. */
+    public static List<String> filterTerms(String text) {
+        String cell = Text.normalize(text);
+        if (cell.isEmpty()) {
+            return List.of();
+        }
+        String[] parts = cell.split("[,，、]");
+        List<String> terms = new ArrayList<>();
+        for (String part : parts) {
+            String term = Text.normalize(part);
+            if (!term.isEmpty()) {
+                terms.add(term);
+            }
+        }
+        return terms;
     }
 
     public static boolean assignedTo(String assigneeCell, String person) {

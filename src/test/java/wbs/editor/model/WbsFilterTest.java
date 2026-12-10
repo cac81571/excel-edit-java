@@ -93,12 +93,44 @@ class WbsFilterTest {
     }
 
     @Test
-    void wbsAndNameFiltersAreCombined() {
+    void wbsAndNameFiltersAreOrCombined() {
         List<WbsItem> items = sample();
         WbsFilter.linkParents(items);
         List<WbsRow> rows = WbsFilter.visible(items, "菅原", "1.1.1", "小項目", false);
-        assertEquals(List.of("1", "1.1", "1.1.1"), wbsOf(rows));
-        assertTrue(WbsFilter.visible(items, "菅原", "1.1.1", "存在しない", false).isEmpty());
+        assertEquals(List.of("1", "1.1", "1.1.1", "1.1.2"), wbsOf(rows));
+        assertEquals(
+                List.of("1", "1.1", "1.1.1"),
+                wbsOf(WbsFilter.visible(items, "菅原", "1.1.1", "存在しない", false)));
+    }
+
+    @Test
+    void commaSeparatedWbsNosAreOrMatched() {
+        List<WbsItem> items = sample();
+        WbsFilter.linkParents(items);
+        List<WbsRow> rows = WbsFilter.visible(items, "菅原", "1.1.1,1.10", "", false);
+        assertEquals(List.of("1", "1.1", "1.1.1", "1.10"), wbsOf(rows));
+        assertTrue(row(rows, "1.1.1").owned());
+        assertTrue(row(rows, "1.10").owned());
+        assertFalse(row(rows, "1.1").owned());
+    }
+
+    @Test
+    void commaSeparatedNameKeywordsAreOrMatched() {
+        List<WbsItem> items = sample();
+        WbsFilter.linkParents(items);
+        List<WbsRow> rows = WbsFilter.visible(items, "菅原", "", "小項目1、十項目", false);
+        assertEquals(List.of("1", "1.1", "1.1.1", "1.10"), wbsOf(rows));
+    }
+
+    @Test
+    void detailFiltersOrWithActual() {
+        List<WbsItem> items = sample();
+        WbsFilter.linkParents(items);
+        item(items, "1.1.2").setActual(1.0);
+        List<WbsRow> rows = WbsFilter.visible(items, "菅原", "1.10", "", true);
+        assertEquals(List.of("1", "1.1", "1.1.2", "1.10"), wbsOf(rows));
+        assertTrue(row(rows, "1.1.2").owned());
+        assertTrue(row(rows, "1.10").owned());
     }
 
     private static List<WbsItem> sample() {

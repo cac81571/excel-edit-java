@@ -100,7 +100,7 @@ public final class MainFrame extends JFrame {
     private final JComboBox<String> assigneeBox = new JComboBox<>();
     private final JTextField wbsFilterField = new JTextField();
     private final JTextField nameFilterField = new JTextField();
-    private final JCheckBox actualOnlyBox = new JCheckBox("実績ありのみ");
+    private final JCheckBox actualOnlyBox = new JCheckBox("実績あり");
     private final JTextField dateField = createDateField();
     private final JLabel weekdayLabel = new JLabel();
     private final JLabel totalsLabel = new JLabel(" ");
@@ -175,10 +175,10 @@ public final class MainFrame extends JFrame {
             editor.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "（全て）または担当者名");
             editor.getDocument().addDocumentListener(filterListener());
         }
-        wbsFilterField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "完全一致");
+        wbsFilterField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "完全一致（カンマでOR）");
         lockWidth(wbsFilterField, KEY_FIELD_WIDTH);
         wbsFilterField.getDocument().addDocumentListener(filterListener());
-        nameFilterField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "項目名の一部");
+        nameFilterField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "部分一致（カンマでOR）");
         lockWidth(nameFilterField, NAME_FIELD_WIDTH);
         nameFilterField.getDocument().addDocumentListener(filterListener());
         actualOnlyBox.addActionListener(event -> applyFilters());
@@ -873,19 +873,19 @@ public final class MainFrame extends JFrame {
             }
             if (!wbsNo.isEmpty()) {
                 if (!filter.isEmpty()) {
-                    filter.append("／");
+                    filter.append(" または ");
                 }
                 filter.append("WBS No「").append(wbsNo).append("」");
             }
             if (!nameKeyword.isEmpty()) {
                 if (!filter.isEmpty()) {
-                    filter.append("／");
+                    filter.append(" または ");
                 }
                 filter.append("項目名「").append(nameKeyword).append("」");
             }
             if (actualOnly) {
                 if (!filter.isEmpty()) {
-                    filter.append("／");
+                    filter.append(" または ");
                 }
                 filter.append("実績あり");
             }
