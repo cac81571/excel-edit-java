@@ -122,6 +122,7 @@ public final class MainFrame extends JFrame {
 
     public MainFrame(Path initialFile) {
         super("WBS実績入力");
+        setIconImages(Icons.appIcons());
         setDate(currentDate);
         buildMenu();
         buildContent();
